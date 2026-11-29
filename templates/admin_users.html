@@ -17,7 +17,7 @@
   <div class="stats">
     <div class="stat"><b>{{ users|length }}</b><span>Total users</span></div>
     <div class="stat"><b>{{ users|selectattr('role', 'equalto', 'shop_owner')|list|length }}</b><span>Shop owners</span></div>
-    <div class="stat"><b>{{ users|selectattr('role', 'equalto', 'designer')|list|length }}</b><span>Designers</span></div>
+    <div class="stat"><b>{{ users|selectattr('role', 'equalto', 'painter')|list|length }}</b><span>Painters</span></div>
     <div class="stat"><b>{{ users|selectattr('role', 'equalto', 'admin')|list|length }}</b><span>Admins</span></div>
   </div>
 

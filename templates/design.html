@@ -85,6 +85,19 @@
         <p class="hint" id="detectedSummary" hidden></p>
         <input type="hidden" name="detection_notes" id="detectionNotes">
         <img id="analysisOverlay" alt="Room measurement overlay" hidden>
+
+        <!-- Painter & Decorator Paint Quantity & Cost Estimator -->
+        <div class="painter-estimator" id="paintEstimator" style="margin-top:1rem; padding:0.9rem; background:rgba(255,255,255,0.7); border:1px solid var(--border, #e2e8f0); border-radius:8px;">
+          <h4 style="margin:0 0 0.4rem; font-size:0.95rem; display:flex; align-items:center; gap:0.4rem;">
+            {{ icon('wand') }} Painter's Wall Area & Paint Quantity Estimator
+          </h4>
+          <p class="sub" style="font-size:0.82rem; margin-bottom:0.6rem;">Automatically computed from measured wall perimeter and ceiling height (2 coats, standard 15% doors/windows deduction).</p>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:0.6rem; font-size:0.85rem;">
+            <div><strong>Net Wall Area:</strong> <span id="estWallArea">—</span> m²</div>
+            <div><strong>Paint Needed:</strong> <span id="estPaintLiters">—</span> Liters</div>
+            <div><strong>Est. Paint Cost:</strong> ₹<span id="estPaintCost">—</span></div>
+          </div>
+        </div>
       </section>
 
       <section class="panel">
@@ -113,6 +126,23 @@
             <button type="button" class="chip" data-prompt="A modern flat-screen TV on the wall">Wall TV</button>
             <button type="button" class="chip" data-prompt="A round wall mirror with a brass frame">Brass mirror</button>
             <button type="button" class="chip" data-prompt="A large wall clock">Wall clock</button>
+          </div>
+
+          <!-- Popular Paint Shade Swatches for Painters -->
+          <div class="paint-swatches-section" style="margin-top:1rem; padding-top:0.8rem; border-top:1px dashed var(--border, #e2e8f0);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
+              <span style="font-size:0.85rem; font-weight:600;">Popular Wall Paint Shades (Asian Paints / Dulux / Sherwin-Williams):</span>
+              <span class="sub" style="font-size:0.75rem;">Click to auto-fill prompt</span>
+            </div>
+            <div class="chips" style="gap:0.4rem; display:flex; flex-wrap:wrap;">
+              <button type="button" class="chip" data-prompt="Paint this wall in Royal Blue luxury matte finish with ambient lighting" style="border-left: 12px solid #1E3A8A;">Royal Blue</button>
+              <button type="button" class="chip" data-prompt="Paint this wall in earthy Terracotta textured finish" style="border-left: 12px solid #C2410C;">Terracotta</button>
+              <button type="button" class="chip" data-prompt="Paint this wall in soft soothing Sage Green eggshell finish" style="border-left: 12px solid #4D7C0F;">Sage Green</button>
+              <button type="button" class="chip" data-prompt="Paint this wall in warm Golden Ochre luxury finish" style="border-left: 12px solid #D97706;">Warm Ochre</button>
+              <button type="button" class="chip" data-prompt="Paint this wall in warm beige cream neutral tone" style="border-left: 12px solid #D6D3D1;">Warm Beige</button>
+              <button type="button" class="chip" data-prompt="Paint this wall in modern charcoal grey dark accent finish" style="border-left: 12px solid #374151;">Charcoal Accent</button>
+              <button type="button" class="chip" data-prompt="Paint this wall in blush dusty rose satin finish" style="border-left: 12px solid #F43F5E;">Dusty Rose</button>
+            </div>
           </div>
         </div>
       </section>
@@ -145,6 +175,20 @@
             cover 1–85% of the photo; very small drags are ignored.</p>
         </div>
         <div class="field" id="paintControls" hidden>
+          <div style="background:rgba(255,255,255,0.7); padding:0.6rem; border-radius:6px; margin-bottom:0.8rem; border:1px solid var(--border, #e2e8f0);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
+              <strong>Auto-Detect Wall Boundary</strong>
+              <span class="sub" style="font-size:0.75rem;">One-click AI wall segmentation</span>
+            </div>
+            <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+              <button type="button" class="btn btn-ghost" data-auto-wall="center" style="font-size:0.82rem; padding:0.3rem 0.6rem;">{{ icon('target') }} Center Wall</button>
+              <button type="button" class="btn btn-ghost" data-auto-wall="left" style="font-size:0.82rem; padding:0.3rem 0.6rem;">Left Wall</button>
+              <button type="button" class="btn btn-ghost" data-auto-wall="right" style="font-size:0.82rem; padding:0.3rem 0.6rem;">Right Wall</button>
+              <button type="button" class="btn btn-ghost" data-auto-wall="all" style="font-size:0.82rem; padding:0.3rem 0.6rem;">All Walls</button>
+            </div>
+            <span class="hint" id="autoWallStatus" style="font-size:0.75rem; margin-top:0.3rem; display:block;">Click a wall to automatically paint the mask.</span>
+          </div>
+
           <label>Brush size
             <span class="brush-row">
               <input type="range" id="brushSize" min="8" max="96" value="36"
@@ -374,6 +418,49 @@
     if(whole && paint.hasStrokes()) paint.clear();
   }));
 
+  // Auto-detect wall segmentation
+  const autoWallStatus = document.getElementById('autoWallStatus');
+  document.querySelectorAll('[data-auto-wall]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const file = input.files[0];
+      if (!file) {
+        if(autoWallStatus) autoWallStatus.textContent = 'Please choose a room photo first.';
+        return;
+      }
+      const wallTarget = btn.getAttribute('data-auto-wall');
+      if(autoWallStatus) autoWallStatus.textContent = 'Detecting ' + wallTarget + ' wall boundary...';
+      btn.disabled = true;
+      try {
+        const fd = new FormData();
+        fd.append('image', file);
+        fd.append('target_wall', wallTarget);
+        const res = await fetch('{{ url_for("api_segment_wall") }}', {
+          method: 'POST', body: fd, credentials: 'same-origin'
+        });
+        const data = await res.json();
+        if(!res.ok || !data.ok) throw new Error(data.error || 'Wall detection failed.');
+        
+        // Load detected mask image onto paint canvas
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.getElementById('paintCanvas');
+          if (canvas) {
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            paint.updateOutput();
+            if(autoWallStatus) autoWallStatus.textContent = 'Wall detected! Mask applied automatically.';
+          }
+        };
+        img.src = data.mask_data_url;
+      } catch (err) {
+        if(autoWallStatus) autoWallStatus.textContent = err.message || 'Detection failed.';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
   // ---- Measure room: POST the photo to /api/analyze-room ----
   const measureBtn = document.getElementById('measureBtn');
   const measureStatus = document.getElementById('measureStatus');
@@ -396,6 +483,11 @@
       document.getElementById('heightM').value = data.height_m;
       document.getElementById('detectionNotes').value =
         'Confidence: ' + data.confidence + '. ' + (data.note || '');
+      if (data.paint_estimate) {
+        document.getElementById('estWallArea').textContent = data.paint_estimate.net_wall_area_sqm;
+        document.getElementById('estPaintLiters').textContent = data.paint_estimate.liters_required;
+        document.getElementById('estPaintCost').textContent = Number(data.paint_estimate.estimated_cost_inr).toLocaleString('en-IN');
+      }
       const overlay = document.getElementById('analysisOverlay');
       overlay.src = data.overlay_url + '?t=' + Date.now();
       overlay.hidden = false;

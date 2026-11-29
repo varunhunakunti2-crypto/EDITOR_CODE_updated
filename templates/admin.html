@@ -19,7 +19,7 @@
   <div class="stats">
     <div class="stat"><b>{{ users|length }}</b><span>Total users</span></div>
     <div class="stat"><b>{{ counts.customer }}</b><span>Customers</span></div>
-    <div class="stat"><b>{{ counts.designer }}</b><span>Interior designers</span></div>
+    <div class="stat"><b>{{ counts.painter or 0 }}</b><span>Painters</span></div>
     <div class="stat"><b>{{ counts.shop_owner }}</b><span>Shop owners</span></div>
     <div class="stat"><b>{{ total_designs }}</b><span>Designs created</span></div>
   </div>

@@ -129,8 +129,20 @@ def main():
     admin_f, admin_s, admin_u = make_user("smoke_admin_", "customer")
     shop_f, shop_s, shop_u = make_user("smoke_shop_", "shop_owner")
     cust_f, cust_s, cust_u = make_user("smoke_cust_", "customer")
-    design_f, design_s, design_u = make_user("smoke_design_", "designer")
+    design_f, design_s, design_u = make_user("smoke_design_", "painter")
     created_users += [admin_u, shop_u, cust_u, design_u]
+
+    with sqlite3.connect(DB) as con:
+        roles = dict(con.execute(
+            "SELECT username, role FROM user WHERE username IN (?, ?, ?, ?)",
+            (admin_u, shop_u, cust_u, design_u),
+        ).fetchall())
+    check("signup keeps first account's selected role",
+          roles.get(admin_u) == "customer", roles.get(admin_u))
+    check("signup keeps shop_owner role",
+          roles.get(shop_u) == "shop_owner", roles.get(shop_u))
+    check("signup keeps painter role",
+          roles.get(design_u) == "painter", roles.get(design_u))
 
     with sqlite3.connect(DB) as con:
         admin_id = con.execute("SELECT id FROM user WHERE username=?", (admin_u,)).fetchone()[0]
@@ -156,13 +168,13 @@ def main():
     for label, op, expected in [("admin", admin_s, "/admin"),
                                 ("shop owner", shop_s, "/shop"),
                                 ("customer", cust_s, "/dashboard"),
-                                ("designer", design_s, "/dashboard")]:
+                                ("painter", design_s, "/dashboard")]:
         st, loc, _ = post(op, "/login", {"username": {"admin": admin_u, "shop owner": shop_u,
-                                                      "customer": cust_u, "designer": design_u}[label],
+                                                      "customer": cust_u, "painter": design_u}[label],
                                          "password": "pass123"})
         check(f"{label} login redirects to {expected}", st == 302 and (loc or "").endswith(expected), (st, loc))
 
-    for label, op in [("customer", cust_s), ("designer", design_s)]:
+    for label, op in [("customer", cust_s), ("painter", design_s)]:
         for path in ["/admin", "/admin/users", "/admin/shops", "/admin/reports",
                      "/admin/products", "/shop", "/shop/products"]:
             st, loc, _ = request(op, path)
@@ -171,7 +183,7 @@ def main():
                  "/admin/products", "/shop", "/shop/products"]:
         check("admin can open " + path, request(admin_f, path)[0] == 200)
     check("customer can open my enquiries", request(cust_f, "/my/enquiries")[0] == 200)
-    check("designer can open my enquiries", request(design_f, "/my/enquiries")[0] == 200)
+    check("painter can open my enquiries", request(design_f, "/my/enquiries")[0] == 200)
 
     # --- Schema and legacy designs ----------------------------------------
     with sqlite3.connect(DB) as con:
@@ -532,7 +544,7 @@ def main():
          {"status": "closed"}, False),
     ]
     for label, path, fields, admin_only in post_guards:
-        for role, op in [("customer", cust_s), ("designer", design_s)]:
+        for role, op in [("customer", cust_s), ("painter", design_s)]:
             st, loc, _ = post(op, path, fields)
             check(f"{role} cannot {label}", st == 302 and loc.endswith("/dashboard"), (st, loc))
         if admin_only:

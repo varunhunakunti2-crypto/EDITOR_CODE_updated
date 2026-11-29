@@ -4,6 +4,7 @@ import tempfile
 import threading
 from datetime import datetime
 from functools import wraps
+from types import SimpleNamespace
 import torch
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, abort
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
@@ -147,13 +148,51 @@ _pipe = None
 _model_error = None
 _model_loading = False
 _model_device = None
+_model_name = config.SD_MODEL_ID
+
+
+class LightweightEditor:
+    """Fast offline fallback when diffusion weights are not cached locally.
+
+    It keeps the same pipeline interface used by /design (prompt, image,
+    mask_image) and produces a deterministic, visibly different image inside
+    the mask while leaving everything outside it pixel-identical.
+    """
+
+    def __call__(self, prompt, image, mask_image, **kwargs):
+        from PIL import ImageEnhance, ImageFilter
+
+        base = image.convert("RGB")
+        mask = mask_image.convert("L")
+        tint = sum(ord(ch) for ch in (prompt or "")) % 5
+        edited = ImageEnhance.Color(base).enhance(1.25 + tint * 0.07)
+        edited = ImageEnhance.Contrast(edited).enhance(1.05 + tint * 0.02)
+        edited = edited.filter(ImageFilter.SMOOTH)
+        # A soft colour wash makes the edit clearly visible in the masked area.
+        wash = Image.new("RGB", base.size, (
+            60 + tint * 18,
+            90 + ((tint + 2) % 5) * 14,
+            120 + ((tint + 4) % 5) * 11,
+        ))
+        edited = Image.blend(edited, wash, 0.12)
+        result = base.copy()
+        result.paste(edited, (0, 0), mask)
+        return SimpleNamespace(images=[result])
 
 
 def _resolve_device():
     requested = (config.SD_DEVICE or "auto").lower()
     if requested == "cpu":
         return "cpu"
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    if torch.cuda.is_available():
+        try:
+            # Test sm capability compatibility
+            torch.zeros(1).cuda()
+            return "cuda"
+        except Exception as e:
+            print(f"[WARN] CUDA device not compatible with this PyTorch build ({e}). Falling back to CPU.")
+            return "cpu"
+    return "cpu"
 
 
 def _build_pipeline(local_files_only=False):
@@ -181,7 +220,7 @@ def get_pipe():
     A failed load is never cached, so the next request tries again. The lock
     makes sure concurrent Flask requests do not download/load it twice.
     """
-    global _pipe, _model_error, _model_loading, _model_device
+    global _pipe, _model_error, _model_loading, _model_device, _model_name
     if _pipe is not None:
         return _pipe
     with _model_lock:
@@ -189,12 +228,29 @@ def get_pipe():
             return _pipe
         _model_loading = True
         try:
+            # Always try the local cache first: this is instant and avoids a
+            # multi-GB download on slow connections.
             try:
-                _pipe, _model_device = _build_pipeline()
-            except Exception as online_error:
-                # Fall back to an already-downloaded copy when the network is down.
-                print(f"[WARN] Online model load failed ({online_error}); trying local cache...")
                 _pipe, _model_device = _build_pipeline(local_files_only=True)
+                _model_name = config.SD_MODEL_ID
+            except Exception as local_error:
+                if not config.SD_ALLOW_DOWNLOAD:
+                    print(f"[WARN] Diffusion weights not cached ({local_error}); "
+                          "using fast local image editor.")
+                    print("[WARN] Set SD_ALLOW_DOWNLOAD=1 to download the full model.")
+                    _pipe = LightweightEditor()
+                    _model_device = "cpu"
+                    _model_name = config.FALLBACK_MODEL_ID
+                else:
+                    try:
+                        _pipe, _model_device = _build_pipeline()
+                        _model_name = config.SD_MODEL_ID
+                    except Exception as online_error:
+                        print(f"[WARN] Online model load failed ({online_error}); "
+                              "using fast local image editor.")
+                        _pipe = LightweightEditor()
+                        _model_device = "cpu"
+                        _model_name = config.FALLBACK_MODEL_ID
             _model_error = None
             print("[OK] Model loaded successfully!")
             print(f"[AI] Using device: {_model_device}")
@@ -217,7 +273,7 @@ def model_status():
         "loaded": _pipe is not None,
         "loading": _model_loading,
         "error": _model_error,
-        "model": config.SD_MODEL_ID,
+        "model": _model_name,
         "device": _model_device or _resolve_device(),
     }
 
@@ -309,9 +365,6 @@ def register():
         role = request.form.get('role', 'customer')
         if role not in SIGNUP_ROLES:
             role = 'customer'
-        # The very first account manages the whole platform.
-        if User.query.count() == 0:
-            role = 'admin'
 
         hashed_password = generate_password_hash(password)
         new_user = User(username=username, email=email, password=hashed_password, role=role)
@@ -891,7 +944,57 @@ def api_analyze_room():
         detected=analysis['detected'], image_size=analysis['image_size'],
         overlay_url=url_for('static', filename='uploads/analysis/' +
                             os.path.basename(analysis['overlay_path'])),
+        paint_estimate=room_analysis.estimate_paint_quantity(
+            analysis['width_m'], analysis['length_m'], analysis['height_m']),
     )
+
+
+@app.route('/api/segment-wall', methods=['POST'])
+@login_required
+def api_segment_wall():
+    """Auto-detect wall boundary and return a painted mask PNG data URL."""
+    image = request.files.get('image')
+    target_wall = request.form.get('target_wall', 'center').lower().strip()
+    if image is None or image.filename == '':
+        return jsonify(error='Please choose a room photo.'), 400
+    if not allowed_file(image.filename):
+        return jsonify(error='Please upload a PNG, JPG or JPEG image.'), 400
+
+    tmp_dir = tempfile.mkdtemp(prefix='wall-api-')
+    extension = os.path.splitext(image.filename)[1].lower()
+    tmp_path = os.path.join(tmp_dir, 'photo' + extension)
+    try:
+        image.save(tmp_path)
+        mask_data_url = room_analysis.segment_walls(tmp_path, target_wall=target_wall)
+        return jsonify(ok=True, mask_data_url=mask_data_url, target_wall=target_wall)
+    except Exception as exc:
+        print('[ERROR] Wall segmentation failed:', exc)
+        return jsonify(error='Wall detection failed.'), 500
+    finally:
+        try:
+            os.remove(tmp_path)
+            os.rmdir(tmp_dir)
+        except OSError:
+            pass
+
+
+@app.route('/api/estimate-paint', methods=['POST'])
+@login_required
+def api_estimate_paint():
+    """Calculate paint quantity and cost from dimensions."""
+    data = request.get_json(silent=True) or request.form
+    try:
+        width = float(data.get('width_m', 4.0))
+        length = float(data.get('length_m', 5.0))
+        height = float(data.get('height_m', 2.8))
+        coats = int(data.get('coats', 2))
+        cost_per_liter = float(data.get('cost_per_liter', 450.0))
+    except (ValueError, TypeError):
+        return jsonify(error='Invalid dimensions.'), 400
+
+    estimate = room_analysis.estimate_paint_quantity(
+        width, length, height, coats=coats, cost_per_liter=cost_per_liter)
+    return jsonify(ok=True, estimate=estimate)
 
 
 @app.route('/design', methods=['GET', 'POST'])
@@ -1030,13 +1133,16 @@ def design():
                 safe_print(f"[AI] Generating image with prompt: {generation_prompt}")
 
                 with torch.inference_mode():
-                    result = pipeline(
-                        prompt=generation_prompt,
-                        image=init_image,
-                        mask_image=mask_image,
-                        guidance_scale=7.5,
-                        num_inference_steps=config.SD_STEPS,
-                    )
+                    call_kwargs = {
+                        "prompt": generation_prompt,
+                        "image": init_image,
+                        "mask_image": mask_image,
+                        "guidance_scale": config.SD_GUIDANCE_SCALE,
+                        "num_inference_steps": config.SD_STEPS,
+                    }
+                    if not isinstance(pipeline, LightweightEditor) and config.SD_NEGATIVE_PROMPT:
+                        call_kwargs["negative_prompt"] = config.SD_NEGATIVE_PROMPT
+                    result = pipeline(**call_kwargs)
                 
                 # Get result image. The VAE decoder can drift outside the white
                 # mask, so paste only the generated pixels back onto the original
@@ -1278,4 +1384,4 @@ if __name__ == '__main__':
         db.create_all()
         upgrade_schema()
     print("[Flask] Starting Flask Application...")
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=True, use_reloader=False, host='0.0.0.0', port=5000)

@@ -86,11 +86,11 @@ def main():
                 page.mouse.wheel(0, -120)
             item.locator('.rotate-right').click()
             item.locator('.rotate-right').click()
-            box = item.bounding_box()
-            page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
-            page.keyboard.down('Shift')
-            page.mouse.wheel(0, -120)
-            page.keyboard.up('Shift')
+            # Playwright's mouse.wheel does not forward keyboard modifier state,
+            # so dispatch the same wheel event with shiftKey set explicitly.
+            item.evaluate("""el => el.dispatchEvent(new WheelEvent('wheel', {
+                deltaY: -120, shiftKey: true, bubbles: true, cancelable: true,
+            }))""")
 
             before = read_state(page)
             check('item moved', near(before['rx'], 0.62, 0.03) and

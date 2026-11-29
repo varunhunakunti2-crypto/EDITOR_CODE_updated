@@ -2,17 +2,20 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_login import UserMixin
 from datetime import datetime
 
+import config
+
 db = SQLAlchemy()
 
-# Roles offered at sign-up. "admin" is deliberately excluded: the first
-# account becomes admin automatically, and there is no self-service promotion.
+# Roles offered at sign-up. "admin" is deliberately excluded: Admin is promoted
+# explicitly with BOOTSTRAP_ADMIN_USERNAME, never selected at signup.
 ROLES = {
     "customer": "Customer",
-    "designer": "Interior designer",
+    "painter": "Painter / Wall Decorator",
     "shop_owner": "Shop owner",
+    "designer": "Interior designer",
     "admin": "Admin",
 }
-SIGNUP_ROLES = ("customer", "designer", "shop_owner")
+SIGNUP_ROLES = ("customer", "painter", "shop_owner")
 
 AVAILABILITY = {
     "in_stock": "In stock",
@@ -199,12 +202,14 @@ def upgrade_schema():
                 "UPDATE user SET role = 'customer' WHERE role IS NULL OR role = ''"
             ))
 
-        # An upgraded database has no admin yet: promote the earliest account.
+        # Admin is never inferred from signup order. Promote only the configured
+        # bootstrap account, and only when the database has no admin at all.
+        bootstrap_username = config.BOOTSTRAP_ADMIN_USERNAME
         admins = conn.execute(text("SELECT COUNT(*) FROM user WHERE role = 'admin'")).scalar()
-        if not admins:
+        if not admins and bootstrap_username:
             conn.execute(text(
-                "UPDATE user SET role = 'admin' WHERE id = (SELECT MIN(id) FROM user)"
-            ))
+                "UPDATE user SET role = 'admin' WHERE username = :username"
+            ), {'username': bootstrap_username})
 
         # Shops that existed before verification was introduced stay visible:
         # give each one an approved profile. New shops start unverified.

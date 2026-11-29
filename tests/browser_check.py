@@ -11,6 +11,7 @@ docs/screenshots/.
 import base64
 import json
 import os
+import shutil
 import sqlite3
 import time
 import uuid
@@ -93,6 +94,20 @@ def setup_demo():
             (products[0][0], cust_id, shop_id,
              "Could you share the dimensions?", "enquiry", "responded"),
         )
+        # The fixed demo designs below reference these files. Create real copies
+        # so result images load and placement downloads work in the browser.
+        demo_files = []
+        for folder, name, source in [
+            ("input", "61764adc-42b9-4ec0-bbe3-5ee6358d8a05.jpg", "sample.jpg"),
+            ("output", "output_61764adc-42b9-4ec0-bbe3-5ee6358d8a05.jpg", "sample.jpg"),
+            ("mask", "mask_61764adc-42b9-4ec0-bbe3-5ee6358d8a05.jpg", "sample.jpg"),
+            ("input", "1927bef4-2d17-4252-b768-b651e25671b2.png", "edited_room.png"),
+            ("output", "output_1927bef4-2d17-4252-b768-b651e25671b2.png", "edited_room.png"),
+            ("mask", "mask_1927bef4-2d17-4252-b768-b651e25671b2.png", "mask.png"),
+        ]:
+            destination = os.path.join("static", "uploads", folder, name)
+            shutil.copyfile(source, destination)
+            demo_files.append(destination)
         places = {
             "item": "wooden bookshelf", "location": "Koramangala, Bengaluru",
             "places": [{"name": "Home Centre", "type": "Furniture store",
@@ -118,7 +133,7 @@ def setup_demo():
             ).lastrowid
     return dict(admin=admin_u, shop=shop_u, cust=cust_u, designer=designer_u,
                 shop_id=shop_id, products=products, images=images,
-                design_id=designs["customer"], designs=designs)
+                demo_files=demo_files, design_id=designs["customer"], designs=designs)
 
 
 def cleanup(demo):
@@ -135,6 +150,11 @@ def cleanup(demo):
     for name in demo["images"]:
         try:
             os.remove(os.path.join("static", "uploads", "products", name))
+        except OSError:
+            pass
+    for path in demo.get("demo_files", []):
+        try:
+            os.remove(path)
         except OSError:
             pass
 

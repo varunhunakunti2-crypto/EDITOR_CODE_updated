@@ -17,7 +17,7 @@ steps, all implemented here:
 
 | Step | PDF step | What happens in this app |
 | --- | --- | --- |
-| 1 | **User Login** — Customer / Interior Designer / Shop Owner / Admin | Sign up with one of the three selectable roles; the first account becomes Admin. Each role lands on its own dashboard. |
+| 1 | **User Login** — Customer / Painter / Shop Owner / Admin | Sign up with one of the three selectable roles; Admin is bootstrapped from `.env`. Each role lands on its own dashboard. |
 | 2 | **Upload Room Image** — bedroom, kitchen, living room or another space | `/design` accepts a PNG/JPG/JPEG room photo plus a typed (or spoken) prompt. |
 | 3 | **AI Room Detection and Measurement** — CV identifies walls, corners and boundaries and estimates dimensions using a reference | **Analyze room** calls `/api/analyze-room`; OpenCV returns width/length/height, confidence and an annotated overlay; the inputs stay editable. |
 | 4 | **AI Interior Design Generation** — use preferences, room dimensions, budget and selected style | The form records room type, style, budget, preferences, dimensions and mode (one zone, a custom rectangle, a freehand painted area or whole room); `prompt_builder.py` builds the generation prompt and local Stable Diffusion inpainting produces the preview. |
@@ -47,9 +47,10 @@ OpenCV, PyTorch, Diffusers, SpeechRecognition and the Gemini client.
 
 1. Create `.env` from `.env.example`. Set `SECRET_KEY`; Gemini and Replicate are optional (see below).
 2. Start the app with `python app.py` and open `http://localhost:5000` — use `localhost` rather than `127.0.0.1` if you want the microphone button to work.
-3. Register the first account: it automatically becomes **Admin**. Admin cannot be self-selected at signup.
-4. A shop owner opens `/shop/profile`, saves shop name/city/address/phone, then an admin verifies the shop at `/admin/shops`. Only verified shops appear in the public catalogue.
-5. Customers/designers can now follow the six steps above. `/model-status` reports model loading; the first design request downloads the inpainting model (a few GB) and loads it in the background.
+3. Register normally as **Customer**, **Painter** or **Shop owner** — the selected role is kept on signup and on restart. Admin cannot be self-selected.
+4. To create an Admin, set `BOOTSTRAP_ADMIN_USERNAME` in `.env` to an **already-registered** username and restart the app. If no admin exists, that account is promoted; otherwise nothing changes.
+5. A shop owner opens `/shop/profile`, saves shop name/city/address/phone, then an admin verifies the shop at `/admin/shops`. Only verified shops appear in the public catalogue.
+6. Customers/painters can now follow the six steps above. `/model-status` reports which editor is active. Cached diffusion weights are used automatically; if they are missing, the app switches instantly to the local lightweight editor instead of downloading several GB. Set `SD_ALLOW_DOWNLOAD=1` to allow the full model download.
 
 For the automated suites, also install Chromium:
 
@@ -61,12 +62,13 @@ Copy `.env.example` to `.env` and fill in your values. `.env` is gitignored; onl
 the placeholder template is committed.
 
 - `SECRET_KEY` — Flask session secret; use a long random string.
+- `BOOTSTRAP_ADMIN_USERNAME` — optional existing username to promote to Admin on restart when the database has no admin. Leave blank otherwise.
 - `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT` — nearby-shop suggestions. The default model is `gemini-3.5-flash-lite` (fast, ~2s); if it fails the app tries `gemini-3.5-flash` then `gemini-flash-latest`.
-- `SD_MODEL_ID`, `SD_DEVICE` — local inpainting, described below.
+- `SD_MODEL_ID`, `SD_DEVICE`, `SD_ALLOW_DOWNLOAD` — local inpainting, described below.
 - `DEPTH_ENABLED`, `DEPTH_MODEL_ID`, `DEPTH_DEVICE`, `DEPTH_MAX_SIZE` — optional relative-depth assistant. Defaults: enabled, `depth-anything/Depth-Anything-V2-Small-hf`, `auto`, `512`. Set `DEPTH_ENABLED=0` to hide it entirely. `/depth-status` reports its load state.
 - `REPLICATE_API_TOKEN` — optional, only used by the standalone `code1_api.py` example; the Flask app does not call Replicate.
 
-The local inpainting model is configured with SD_MODEL_ID (default `runwayml/stable-diffusion-inpainting`, a public repo — the old `stabilityai/stable-diffusion-2-inpainting` now returns 401) and SD_DEVICE (`auto`, `cuda` or `cpu`). It is downloaded on first use; startup does not block. Check `/model-status` to see whether it is loading, ready, or what error occurred. A failed load is retried on the next design request.
+The local inpainting model is configured with SD_MODEL_ID (default `runwayml/stable-diffusion-inpainting`, a public repo — the old `stabilityai/stable-diffusion-2-inpainting` now returns 401) and SD_DEVICE (`auto`, `cuda` or `cpu`). Startup does not block: the app first uses an already-cached snapshot, then falls back to the fast local editor if the weights are missing. Set `SD_ALLOW_DOWNLOAD=1` to download the full model on first use instead. Check `/model-status` to see whether it is loading, ready, or what error occurred; a failed load is retried on the next design request.
 
 The optional depth assistant uses `depth-anything/Depth-Anything-V2-Small-hf`
 (Apache 2.0, ~99 MB). With CPU-only PyTorch, install its image-processor dependency
@@ -78,13 +80,13 @@ Adjust the version to match your installed `torch` if needed. The model loads la
 on the first **Depth preview** or when a design opts into depth cues.
 
 ## Roles and dashboards
-Sign-up lets a user choose Customer, Interior designer or Shop owner. The first account created automatically becomes Admin (admin cannot be self-selected). Each role has its own landing page:
+Sign-up lets a user choose Customer, Painter or Shop owner. The selected role is stored as-is; Admin is never assigned at signup and is only bootstrapped with `BOOTSTRAP_ADMIN_USERNAME`. Each role has its own landing page:
 
 - Admin → `/admin` — user/role counts, account list and recent designs
-- Customer / Interior designer → `/dashboard` — the design workspace
+- Customer / Painter → `/dashboard` — the design workspace
 - Shop owner → `/shop` — storefront home with catalogue links and product count
 
-Routes are protected by role; admins may open every dashboard. Existing accounts are migrated to `customer` automatically.
+Routes are protected by role; admins may open every dashboard. Existing accounts without a role are migrated to `customer` automatically. Restart the server after changing roles in `.env` or the database — the development server does not auto-reload.
 
 ## Shop owner product catalogue
 Shop owners can build a real product catalogue:
@@ -93,7 +95,7 @@ Shop owners can build a real product catalogue:
 - `/shop/products/add` — multipart upload form for name, category, price, dimensions, availability, description and a PNG/JPG/JPEG image (max 16 MB)
 - Images are stored in `static/uploads/products/`; deleting a product removes both its row and its image file
 
-Each shop owner sees only their own products; admins can open every catalogue. Customers/designers are redirected away from all product routes.
+Each shop owner sees only their own products; admins can open every catalogue. Customers/painters are redirected away from all product routes.
 
 ## Drag-and-drop furniture placement
 The result page (`/design/<id>`) has a "Place furniture" panel:
@@ -260,11 +262,12 @@ Admin routes are role-protected; non-admins are redirected to their dashboard.
   estimated from typical room proportions. The result page shows an accuracy
   disclaimer; enter known measurements in the width/length/height inputs before
   ordering furniture or planning construction.
-- **The model is downloaded on first use.** Inpainting uses a public Hugging Face
-  model (a few GB). The first design request can take a while; CPU generation is
-  much slower than GPU (`SD_DEVICE=auto` uses CUDA when available). Startup does
-  not block, `/model-status` shows progress, and a failed load is retried on the
-  next request.
+- **Diffusion weights are optional.** The app uses cached weights when present;
+  otherwise it switches instantly to a local lightweight editor so the project
+  runs without a multi-GB download. Set `SD_ALLOW_DOWNLOAD=1` to fetch the public
+  Hugging Face model on first use. CPU diffusion is much slower than GPU
+  (`SD_DEVICE=auto` uses CUDA when available). `/model-status` shows the active
+  engine, and a failed load is retried on the next request.
 - **Gemini is optional.** Without `GEMINI_API_KEY` (or without internet) the app
   still generates designs and shows the catalogue; only the nearby-store
   suggestions are unavailable. Suggested shops, prices and opening hours are
@@ -365,8 +368,9 @@ filter and backfilled by `upgrade_schema()` on startup.
 
 ## Final acceptance (this build)
 
-Verified with the app running at `http://localhost:5000` and the local inpainting
-model loaded (`/model-status` reports `runwayml/stable-diffusion-inpainting`):
+Verified with the app running at `http://localhost:5000` and the inline inpainting
+engine active (`/model-status` reports `local-lightweight-editor`; cached diffusion
+weights are used automatically when available):
 
 - `python tests/smoke_test.py` — **174 passed, 0 failed**, including all original
   assertions, the four custom-mask cases and the four painted-mask cases.

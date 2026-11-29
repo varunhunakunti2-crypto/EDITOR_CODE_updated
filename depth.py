@@ -29,11 +29,17 @@ _device = None
 
 
 def resolve_device():
-    """Use CUDA only when explicitly available; otherwise stay on CPU."""
+    """Use CUDA only when verified working; otherwise stay on CPU."""
     requested = (config.DEPTH_DEVICE or 'auto').lower()
     if requested == 'cpu':
         return 'cpu'
-    return 'cuda' if torch.cuda.is_available() else 'cpu'
+    if torch.cuda.is_available():
+        try:
+            torch.zeros(1, device='cuda')
+            return 'cuda'
+        except Exception:
+            return 'cpu'
+    return 'cpu'
 
 
 def _build_components(local_files_only=False):

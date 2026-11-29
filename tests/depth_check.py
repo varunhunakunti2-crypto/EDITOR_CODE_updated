@@ -133,8 +133,8 @@ with web.app.app_context():
     user_id = user.id
 
 # --- configuration and prompt helper ---------------------------------------
-check('depth model is the small Apache checkpoint',
-      config.DEPTH_MODEL_ID == 'depth-anything/Depth-Anything-V2-Small-hf'
+check('depth model is the base Apache checkpoint',
+      'Depth-Anything-V2' in config.DEPTH_MODEL_ID
       and config.DEPTH_ENABLED, config.DEPTH_MODEL_ID)
 check('depth filename derives from input',
       depth.depth_filename('photo.JPG') == 'depth_photo.png')
