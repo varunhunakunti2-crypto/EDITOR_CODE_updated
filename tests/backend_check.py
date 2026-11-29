@@ -586,7 +586,53 @@ with web.app.app_context():
     saved = json.loads(Design.query.get(d.id).placement_json)
 check('placement values validated', saved['items'][0] == {
     'src': '/static/uploads/products/lamp.jpg', 'name': 'Lamp',
-    'rx': 0.91, 'ry': 1.0, 'scale': 0.7, 'rotation': 5.0}, saved)
+    'product_id': None, 'rx': 0.91, 'ry': 1.0, 'scale': 0.7,
+    'rotation': 5.0}, saved)
+
+# A catalogue item placed on the design must link back to the exact uploaded
+# product image, and its shopkeeper-entered details must appear in "Where to buy it".
+from database import Product, ShopProfile  # noqa: E402
+product_file = 'backend_check_lamp_%s.jpg' % suffix
+product_path = os.path.join(ROOT, 'static', 'uploads', 'products', product_file)
+Image.new('RGB', (80, 80), (200, 160, 90)).save(product_path)
+with web.app.app_context():
+    profile = ShopProfile(owner_id=ids['other'], shop_name='Backend Test Interiors',
+                          city='Koramangala', address='12 Test Street',
+                          phone='9876500000', verified=True)
+    db.session.add(profile)
+    db.session.flush()
+    shop_product = Product(owner_id=ids['other'], name='Backend Test Lamp',
+                           category='Lighting', price=1234.5,
+                           dimensions='40x40x120 cm',
+                           description='A shopkeeper-entered test lamp',
+                           availability='in_stock', image_file=product_file)
+    db.session.add(shop_product)
+    db.session.commit()
+    shop_product_id = shop_product.id
+login_as(ids['customer'])
+placed = client.post(url, json={'items': [{
+    'src': '/static/uploads/products/' + product_file, 'name': 'Backend Test Lamp',
+    'product_id': shop_product_id, 'rx': 0.5, 'ry': 0.5, 'scale': 0.2,
+    'rotation': 0,
+}]})
+result_html = client.get('/design/%d' % d.id).get_data(as_text=True)
+check('placed product keeps its exact image and product id',
+      placed.status_code == 200 and product_file in result_html and
+      '"product_id": %d' % shop_product_id in result_html,
+      (placed.status_code, shop_product_id))
+check('where-to-buy shows shopkeeper details', all(part in result_html for part in (
+    'Backend Test Lamp', '₹1234.50', '40x40x120 cm',
+    'A shopkeeper-entered test lamp', 'Backend Test Interiors',
+    'Koramangala', '12 Test Street', '9876500000')),
+    'name, price, dimensions, description and shop contact')
+with web.app.app_context():
+    db.session.delete(db.session.get(Product, shop_product_id))
+    db.session.delete(ShopProfile.query.filter_by(owner_id=ids['other']).first())
+    db.session.commit()
+try:
+    os.remove(product_path)
+except OSError:
+    pass
 login_as(ids['admin'])
 check('placement allows admin',
       client.post(url, json={'items': []}).status_code == 200)

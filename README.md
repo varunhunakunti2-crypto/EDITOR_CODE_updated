@@ -98,7 +98,10 @@ Shop owners can build a real product catalogue:
 Each shop owner sees only their own products; admins can open every catalogue. Customers/painters are redirected away from all product routes.
 
 ## Drag-and-drop furniture placement
-The result page (`/design/<id>`) has a "Place furniture" panel:
+The result page (`/design/<id>`) has a "Place furniture" panel. It uses your
+uploaded room photo as the base by default — the **AI result** button switches
+to the generated preview without changing your arrangement — and every catalogue
+item is the exact image uploaded by its shopkeeper, never an AI-generated copy.
 
 - Drag catalogue items from the palette onto the result image, or click an item to drop it in the centre
 - Drop an image file from your desktop, or use "Your image" in the palette
@@ -201,6 +204,9 @@ snap for the last placed item; it is hidden when no frame is available. Saved
 arrangements are restored exactly as stored and are never re-snapped.
 
 ## Shop verification, catalogue and enquiries
+- The result page's **Where to buy it** panel shows the shopkeeper-entered
+  details (name, category, price, dimensions, availability, description and shop
+  name/city/address/phone) for the catalogue products actually placed on the design.
 - `/shop/profile` — shop name, city, address and phone. Submitting resets the
   status to **pending**; products stay private until an admin approves the shop.
 - `/admin/shops/<owner_id>/verify` — admin verifies or revokes a shop. Existing

@@ -34,6 +34,7 @@ p{margin:0}
 .btn-primary:hover{background:var(--moss-2)}
 .btn-ghost{background:transparent;border-color:var(--mist);color:var(--ink)}
 .btn-ghost:hover{border-color:var(--ink)}
+.btn-ghost.is-active{border-color:var(--moss);background:var(--moss-tint);color:var(--moss)}
 .btn-light{background:#fff;color:var(--moss)}
 .btn-light:hover{background:var(--brass-tint)}
 .btn-lg{padding:1rem 1.8rem;font-size:1.02rem}
@@ -302,6 +303,7 @@ p{margin:0}
 .places{display:grid;gap:12px;margin-top:1rem}
 .place{display:flex;gap:14px;align-items:flex-start;padding:1rem 1.1rem;border:1px solid var(--mist);border-radius:var(--r-md);background:var(--paper)}
 .place .icon{width:22px;height:22px;color:var(--moss);margin-top:3px;flex:none}
+.buy-thumb{width:72px;height:72px;object-fit:contain;border:1px solid var(--mist);border-radius:var(--r-sm);background:#fff;flex:none}
 .place h3{font:700 1rem var(--font-ui);margin:0}
 .place p{margin:.15rem 0 0;color:var(--ink-2);font-size:.92rem}
 .place .meta{color:var(--ink-3);font-size:.82rem}

@@ -5,10 +5,32 @@
   const canvas = panel.querySelector('[data-canvas]');
   const palette = panel.querySelector('[data-palette]');
   const status = panel.querySelector('[data-placement-status]');
-  const resultUrl = panel.dataset.resultImage;
+  const baseImage = panel.querySelector('.place-base');
+  // The uploaded room photo is the default base: it is used exactly as the
+  // user supplied it. The AI-generated result stays available as an option.
+  let resultUrl = panel.dataset.resultImage;
+  const aiResultUrl = panel.dataset.aiResultImage || resultUrl;
   const DEFAULT_SCALE = 0.18;
   const ROTATE_STEP = 15;
   let items = [];
+
+  // Let the user switch the placement background while keeping the same
+  // arrangement. Default = uploaded photo, so no AI image is substituted.
+  panel.querySelectorAll('[data-base-source]').forEach(button => {
+    button.addEventListener('click', () => {
+      const useAi = button.dataset.baseSource === 'ai';
+      resultUrl = useAi ? aiResultUrl : panel.dataset.resultImage;
+      if (baseImage) baseImage.src = resultUrl;
+      panel.querySelectorAll('[data-base-source]').forEach(other => {
+        const active = other === button;
+        other.classList.toggle('is-active', active);
+        other.setAttribute('aria-pressed', String(active));
+      });
+      status.textContent = useAi
+        ? 'Showing the AI-generated result. Your furniture placement is unchanged.'
+        : 'Showing your uploaded photo. Your furniture placement is unchanged.';
+    });
+  });
 
   // Parse CV-detected frame box (rx, ry = center ratios; scale = width ratio; height_ratio = height ratio)
   let frameBox = null;
@@ -137,11 +159,12 @@
     return button;
   }
 
-  function addItem(src, rx, ry, name, scale, rotation, autoSnap) {
+  function addItem(src, rx, ry, name, scale, rotation, autoSnap, productId) {
     const el = document.createElement('div');
     el.className = 'placed-item';
     el.dataset.src  = src;
     el.dataset.name = name || 'Furniture';
+    el.dataset.productId = productId || '';
     el.dataset.rx   = rx;
     el.dataset.ry   = ry;
     el.dataset.scale    = clamp(Number(scale) || DEFAULT_SCALE, 0.05, 0.95);
@@ -204,7 +227,8 @@
         item.name || 'Furniture',
         item.scale,
         item.rotation !== undefined ? item.rotation : item.rot,
-        false);  // don't re-snap saved items
+        false,   // don't re-snap saved items
+        item.product_id);
     });
   }
 
@@ -269,13 +293,14 @@
     item.addEventListener('dragstart', e => {
       e.dataTransfer.setData('text/plain', JSON.stringify({
         src: item.dataset.src, name: item.dataset.name,
+        productId: item.dataset.productId,
       }));
       e.dataTransfer.effectAllowed = 'copy';
     });
     item.addEventListener('click', () => {
       const target = getAutoCoords(0.5, 0.5);
       addItem(item.dataset.src, target.rx, target.ry, item.dataset.name, target.scale,
-              0, target.snapFrame);
+              0, target.snapFrame, item.dataset.productId);
     });
   });
 
@@ -298,7 +323,8 @@
       try {
         const data = JSON.parse(raw);
         if (data.src) {
-          addItem(data.src, target.rx, target.ry, data.name, target.scale, 0, target.snapFrame);
+          addItem(data.src, target.rx, target.ry, data.name, target.scale,
+                  0, target.snapFrame, data.productId);
           return;
         }
       } catch (_) { /* not our payload */ }
@@ -351,6 +377,7 @@
     const payload = {
       items: items.map(el => ({
         src: el.dataset.src, name: el.dataset.name,
+        product_id: el.dataset.productId || null,
         rx: parseFloat(el.dataset.rx), ry: parseFloat(el.dataset.ry),
         scale: parseFloat(el.dataset.scale),
         rotation: normalizeRotation(el.dataset.rotation),

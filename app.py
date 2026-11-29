@@ -60,16 +60,9 @@ def verified_shop_ids():
 
 
 def visible_products():
-    """Catalogue query: verified shops only, plus the owner's own pending items."""
-    query = Product.query.filter(or_(Product.hidden.is_(False),
-                                     Product.hidden.is_(None)))
-    if current_user.is_admin:
-        return query
-    ids = verified_shop_ids()
-    if current_user.is_authenticated and current_user.role == 'shop_owner':
-        return query.filter(or_(Product.owner_id == current_user.id,
-                                Product.owner_id.in_(ids)))
-    return query.filter(Product.owner_id.in_(ids))
+    """Catalogue query: all unhidden products visible to customers and users."""
+    return Product.query.filter(or_(Product.hidden.is_(False),
+                                    Product.hidden.is_(None)))
 
 
 def shop_profile_for(owner_id):
@@ -1275,11 +1268,49 @@ def result(design_id):
                  if os.path.isfile(os.path.join(STATIC_UPLOADS, 'depth', depth_name))
                  else None)
     # Furniture from the shop catalogue is available to drag onto the result.
+    # Palette thumbnails are the exact files uploaded by shopkeepers.
     furniture = visible_products().order_by(Product.created_at.desc()).all()
     detected_frame = detect_frame_box(os.path.join(STATIC_UPLOADS, 'output', d.output_image))
+
+    # Collect the shopkeeper-entered details for products actually placed on
+    # this design. Older arrangements only stored an image URL, so match those
+    # against the catalogue image filenames as a fallback.
+    placed_items = placement.get('items', []) if isinstance(placement, dict) else []
+    product_ids = []
+    for item in placed_items:
+        if not isinstance(item, dict):
+            continue
+        product_id = item.get('product_id')
+        try:
+            product_id = int(product_id) if product_id not in (None, '') else None
+        except (TypeError, ValueError):
+            product_id = None
+        if product_id is None:
+            src = str(item.get('src') or '')
+            match = next((p for p in furniture if src.endswith('/' + p.image_file)), None)
+            product_id = match.id if match else None
+        if product_id and product_id not in product_ids:
+            product_ids.append(product_id)
+
+    buy_products = []
+    for product_id in product_ids:
+        product = db.session.get(Product, product_id)
+        if product is None:
+            continue
+        shop = shop_snapshot(product.owner_id)
+        can_open = (not product.hidden and shop['verified']) or \
+            current_user.is_admin or current_user.id == product.owner_id
+        buy_products.append({
+            'product': product,
+            'image_url': url_for('static', filename='uploads/products/' + product.image_file),
+            'shop': shop,
+            'url': url_for('product_detail', product_id=product.id) if can_open else None,
+        })
+
     return render_template('result.html', d=d, nearby=nearby, placement=placement,
                            depth_url=depth_url,
                            detected_frame=detected_frame,
+                           buy_products=buy_products,
                            room_summary=describe_room(
                                d.room_type, d.style, d.budget,
                                d.width_m, d.length_m, d.height_m),
@@ -1330,9 +1361,15 @@ def save_placement(design_id):
         src = str(item.get('src') or '')[:200000]
         if not src:
             continue
+        product_id = item.get('product_id')
+        try:
+            product_id = int(product_id) if product_id not in (None, '') else None
+        except (TypeError, ValueError):
+            product_id = None
         cleaned.append({
             'src': src,
             'name': str(item.get('name') or 'Furniture')[:120],
+            'product_id': product_id,
             'rx': bounded(item.get('rx'), 0, 1, 0.5),
             'ry': bounded(item.get('ry'), 0, 1, 0.5),
             'scale': bounded(item.get('scale'), 0.05, 0.7, 0.18),
